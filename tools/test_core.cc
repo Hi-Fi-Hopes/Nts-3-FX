@@ -1,6 +1,7 @@
 // Desktop tests for the HFH core library.
 //   g++ -O2 -std=c++17 -I core/hfh tools/test_core.cc -o test_core && ./test_core
 #include "hfh.h"
+#include "hfh_space.h"
 
 #include <cmath>
 #include <cstdio>
@@ -326,6 +327,98 @@ static void testPitchAndGrains() {
   CHECK(n > 85 && n < 115, "scheduler density ~10/s (%d in 10 s)", n);
 }
 
+
+// -30 dB time (x2 = RT60) of a stereo process after 1 s of noise.
+template <class Proc>
+static float measureRt(Proc &&proc, float target) {
+  Rng rng(5);
+  const int n = (int)(fs * (target * 2.f + 2.f));
+  std::vector<float> e(n);
+  for (int i = 0; i < n; ++i) {
+    float x = i < (int)fs ? rng.bipolar() * 0.3f : 0.f, l, r;
+    proc(x, l, r);
+    e[i] = l * l + r * r;
+  }
+  auto rmsDb = [&](int at) { double s = 0; for (int k = 0; k < 2400; ++k) s += e[at + k]; return 10 * std::log10(s / 2400 + 1e-30); };
+  const int start = (int)fs + 4800;
+  const double ref = rmsDb(start);
+  int t = start;
+  while (t + 2400 < n && rmsDb(t) > ref - 30.0) t += 480;
+  return 2.f * (t - start) / fs;
+}
+
+static void testSpace() {
+  // Fdn8 at full and half rate: decay accurate in seconds.
+  static std::vector<float> mem(Fdn8::bufferFloats(8192, 1024));
+  for (float rate : {48000.f, 24000.f}) {
+    for (float target : {2.f, 8.f}) {
+      Fdn8 f;
+      f.init(mem.data(), 8192, 1024, rate, kFdnLineMs, kFdnApMs, 1u);
+      f.setDecay(target);
+      f.setTone(20000.f, 1.f);
+      f.setLowCut(5.f);
+      f.updateGains();
+      int phase = 0;
+      float hl = 0.f, hr = 0.f;
+      float rt = measureRt([&](float x, float &l, float &r) {
+        if (rate > 30000.f || (phase ^= 1)) f.tick(x, x, hl, hr);
+        l = hl; r = hr;
+      }, target);
+      CHECK(std::fabs(rt / target - 1.f) < 0.25f, "Fdn8 @%.0f RT60 %.2f s for %.2f s", rate, rt, target);
+    }
+  }
+  // Plate: decay accurate, freeze holds and stays bounded.
+  static std::vector<float> pm(PlateTank::kBufferFloats);
+  for (float target : {2.f, 6.f}) {
+    PlateTank p;
+    p.init(pm.data(), 3u);
+    p.setDecay(target);
+    p.setDamping(20000.f);
+    p.updateGains();
+    float rt = measureRt([&](float x, float &l, float &r) { p.process(x, x, l, r); }, target);
+    CHECK(std::fabs(rt / target - 1.f) < 0.25f, "PlateTank RT60 %.2f s for %.2f s", rt, target);
+  }
+  PlateTank p;
+  p.init(pm.data(), 3u);
+  p.setDecay(3.f);
+  p.updateGains();
+  Rng rng;
+  float l, r, peak = 0.f;
+  bool finite = true;
+  for (int i = 0; i < 48000; ++i) { float x = rng.bipolar() * 0.5f; p.process(x, x, l, r); }
+  p.setFreeze(true);
+  p.updateGains();
+  double a = 0, b = 0;
+  for (int i = 0; i < 48000 * 8; ++i) {
+    p.process(rng.bipolar(), rng.bipolar(), l, r);
+    if (!std::isfinite(l) || !std::isfinite(r)) finite = false;
+    peak = std::max(peak, std::fabs(l));
+    if (i < 48000) a += l * l; else if (i >= 48000 * 7) b += l * l;
+  }
+  float dropDb = (float)(10 * std::log10(b / a));
+  CHECK(finite && peak < 2.f && dropDb > -6.f && dropDb < 1.f, "plate freeze holds (%.1f dB over 7 s, peak %.2f)", dropDb, peak);
+
+  // Widener: 0% is mono, 100% untouched, bass stays mono.
+  Widener w;
+  w.setBassMonoHz(150.f);
+  w.setWidth(0.f);
+  float wl = 1.f, wr = -1.f;
+  w.process(wl, wr);
+  CHECK(std::fabs(wl - wr) < 1e-6f, "width 0%% is mono");
+  Widener w2;
+  w2.setBassMonoHz(1.f);
+  w2.setWidth(1.f);
+  float sum = 0.f;
+  for (int i = 0; i < 4800; ++i) { float a2 = std::sin(i * 0.3f), b2 = std::cos(i * 0.17f), x1 = a2, y1 = b2; w2.process(x1, y1); if (i > 2400) sum += std::fabs(x1 - a2) + std::fabs(y1 - b2); }
+  CHECK(sum / 2400.f < 0.01f, "width 100%% is transparent (%g)", sum / 2400.f);
+
+  // HalfRate passes audio below 9 kHz at unity.
+  HalfRate h;
+  h.init();
+  float g = gainAt([&](float x) { float a3 = x, b3 = x, o1, o2; if (h.push(a3, b3)) h.put(a3, b3); h.pull(o1, o2); return o1; }, 1000.f);
+  CHECK(std::fabs(g - 1.f) < 0.05f, "HalfRate passes 1 kHz at unity (%.3f)", g);
+}
+
 int main() {
   testMath();
   testSmooth();
@@ -336,6 +429,7 @@ int main() {
   testCharacter();
   testReverb();
   testPitchAndGrains();
+  testSpace();
   printf("%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }

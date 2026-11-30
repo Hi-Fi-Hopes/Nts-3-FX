@@ -1,5 +1,6 @@
 // Compiles every HFH core module with the NTS-3 compiler flags (CI check).
 #include "hfh.h"
+#include "hfh_space.h"
 // Instantiate everything so the compiler checks and sizes it all.
 using namespace hfh;
 static float mem[Stability::kBufferFloats + 4096];
@@ -16,6 +17,33 @@ float smoke(const float* in, float* out, unsigned n) {
     d.write(x); x += d.readHermite(100.5f + l.next() * dr.next()) * s.next() * r.next() * rp.next() * env.next();
     x = c.process(ts.process(x)) * windowHann(0.3f) * windowTukey(0.2f, 0.5f);
     float L = x, R = x; st.process(L, R); out[i] = L + R + fpow(2.f, in[i]) + gainToDb(x) + ftanh(x) + fsin(x);
+    acc += out[i];
+  }
+  return acc;
+}
+
+// The Spaces building blocks (hfh_space.h).
+static float smem[Fdn8::bufferFloats(1024, 256) + PlateTank::kBufferFloats + 1024];
+float smoke_space(const float* in, float* out, unsigned n) {
+  static Fdn8 fdn; static PlateTank plate; static HalfRate hr; static Widener w; static EnvFollower ef; static ModAllpass ap;
+  static bool init = false;
+  if (!init) {
+    fdn.init(smem, 1024, 256, 24000.f, kFdnLineMs, kFdnApMs, 1u);
+    plate.init(smem + Fdn8::bufferFloats(1024, 256), 2u);
+    ap.init(smem + Fdn8::bufferFloats(1024, 256) + PlateTank::kBufferFloats, 1024);
+    hr.init(); w.setBassMonoHz(150.f); ef.set(5.f, 100.f); init = true;
+  }
+  fdn.setDecay(in[0] * 10.f); fdn.setTone(5000.f, 0.5f); fdn.setScale(1.f); fdn.updateGains();
+  plate.setDecay(4.f); plate.setScale(in[1]); plate.updateGains(); w.setWidth(in[2]);
+  float acc = 0;
+  for (unsigned i = 0; i < n; ++i) {
+    float l = in[i], r = -in[i], a, b, c, d;
+    if (hr.push(l, r)) { fdn.tick(l, r, a, b); hr.put(a, b); }
+    hr.pull(a, b);
+    plate.process(a, b, c, d);
+    w.process(c, d);
+    float g1, g2; panGains(in[i], g1, g2); rotateLR(c, d, g1, g2);
+    out[i] = ap.process(c + d, 100.5f, 0.5f) + ef.process(c) + fdn.tap(3) + loopSafety(d);
     acc += out[i];
   }
   return acc;
