@@ -19,7 +19,7 @@ The shared DSP library behind every Hi-Fi Hopes NTS-3 effect. Header-only C++11 
 | `hfh_reverb.h` | `Haze`: lush 8-line modulated FDN reverb with diffusion, damping, size glide and freeze; decay is accurate in seconds; ~280 KB of SDRAM |
 | `hfh_pitch.h` | `PitchShifter`: two crossfading taps; ideal inside reverb feedback (shimmer) |
 | `hfh_granular.h` | `GrainCloud` (16 grain voices over a record buffer, never overtaking the record head) and `GrainScheduler` (jittered random timing) |
-| `hfh_space.h` | Building blocks for big reverbs (include directly; not in `hfh.h`): `Fdn8` (8-line FDN at any rate, accurate decay, high-shelf damping, freeze, loop trim), `PlateTank` (Dattorro, true stereo), `HalfRate` (run a tail at 24 kHz), `ModAllpass`, `fwht8`, `loopSafety`, `Widener` (mid/side, mono bass), `rotateLR`, `panGains`, `EnvFollower` |
+| `hfh_space.h` | Building blocks for big reverbs (include directly; not in `hfh.h`): `Fdn8` (8-line FDN at any rate, accurate decay or fixed per-trip feedback, high-shelf damping, freeze, loop trim, cheap linear reads, decimated modulation), `PlateTank` (Dattorro, true stereo), `HalfRate` (run a tail at 24 kHz), `ModAllpass`, `fwht8`, `loopSafety`, `Widener` (mid/side, mono bass), `rotateLR`, `panGains`, `EnvFollower`, `ModeFader` (click-free mode switching), `Hilbert` and `FreqShifter` (single-sideband frequency shifting) |
 | `hfh_character.h` | The "factory mods": `Stability` (wow, flutter, hiss, darkening), `Clock` (sample rate as a sound) + `quantizeClock` (musical steps), `TapeSat` |
 
 ## House rules for every effect

@@ -417,7 +417,40 @@ static void testSpace() {
   h.init();
   float g = gainAt([&](float x) { float a3 = x, b3 = x, o1, o2; if (h.push(a3, b3)) h.put(a3, b3); h.pull(o1, o2); return o1; }, 1000.f);
   CHECK(std::fabs(g - 1.f) < 0.05f, "HalfRate passes 1 kHz at unity (%.3f)", g);
+  // FreqShifter: a 1 kHz tone shifted +100 Hz lands at 1100, and the
+  // mirror at 900 is at least 18 dB down (up and down outputs).
+  {
+    auto tonePower = [](const std::vector<float> &x, double f) {
+      const double w = 2.0 * 3.14159265358979 * f / 48000.0, c = 2.0 * std::cos(w);
+      double s1 = 0, s2 = 0;
+      for (float v : x) { const double s0 = v + c * s1 - s2; s2 = s1; s1 = s0; }
+      return s1 * s1 + s2 * s2 - c * s1 * s2;
+    };
+    FreqShifter fsh;
+    fsh.setShift(100.f, 48000.f);
+    std::vector<float> up, dn;
+    for (int n = 0; n < 48000; ++n) {
+      float d;
+      const float u = fsh.process(std::sin(2.f * 3.14159265f * 1000.f * (float)n / 48000.f), d);
+      if (n > 2000) { up.push_back(u); dn.push_back(d); }
+    }
+    const double upRej = 10.0 * std::log10(tonePower(up, 1100.0) / tonePower(up, 900.0));
+    const double dnRej = 10.0 * std::log10(tonePower(dn, 900.0) / tonePower(dn, 1100.0));
+    CHECK(upRej > 18.0 && dnRej > 18.0, "FreqShifter sideband rejection up %.1f dB, down %.1f dB", upRej, dnRej);
+  }
+  // ModeFader: swaps exactly once, at silence, and returns to unity.
+  {
+    ModeFader mf;
+    mf.init(10.f, 48000.f);
+    mf.force(0);
+    mf.request(3);
+    int swaps = 0;
+    float gAtSwap = 1.f, g = 0.f;
+    for (int i = 0; i < 4800; ++i) { bool sw; g = mf.next(sw); if (sw) { ++swaps; gAtSwap = g; } }
+    CHECK(swaps == 1 && gAtSwap < 1e-6f && g > 0.999f && mf.mode() == 3, "ModeFader swaps once at silence (%d swaps)", swaps);
+  }
 }
+
 
 int main() {
   testMath();
