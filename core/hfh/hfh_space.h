@@ -11,6 +11,7 @@
  *    seconds, highs die faster above TONE, size scales every line, freeze.
  *  - PlateTank: Dattorro's figure-eight plate, true stereo input, at 48 kHz
  *  - Widener (mid/side, mono bass), rotateLR, EnvFollower
+ *  - ModeFader (click-free mode switching), Hilbert, FreqShifter
  *
  *  Not included by hfh.h; include "hfh_space.h" directly.
  */
@@ -141,6 +142,9 @@ class Fdn8 {
     apGain_ = 0.5f;
     modDepth_ = 0.f;
     trim_ = 1.f;
+    fixedFb_ = -1.f;
+    hfKeep_ = 1.f;
+    linear_ = false;
     freeze_ = false;
     setModRate(0.1f, 0.04f);
     setTone(6000.f, 0.5f);
@@ -163,12 +167,23 @@ class Fdn8 {
   void setApGain(float g) { apGain_ = g; }
   // Extra loop gain multiplier (<= 1), e.g. for level keepers.
   void setLoopTrim(float t) { trim_ = t; }
+  // Delay-network style: a fixed gain per trip round each line instead of
+  // a decay time (g < 0 returns to DECAY). hfKeep: how much of the top
+  // above TONE survives each trip.
+  void setFeedbackGain(float g, float hfKeep) { fixedFb_ = g; hfKeep_ = clampf(hfKeep, 0.f, 1.f); }
+  // Linear instead of Hermite reads: about half the cost, fine when lines
+  // barely move (clean rooms at full rate).
+  void setLinearReads(bool lin) { linear_ = lin; }
+  // Update the line modulation every n ticks instead of every tick (it is
+  // slow anyway): saves most of its cost at full rate.
+  void setModStride(int n) { modStride_ = n < 1 ? 1 : (n > 16 ? 16 : n); modCount_ = 0; }
   bool frozen() const { return freeze_; }
 
   // Once per block, after size or decay changes.
   void updateGains() {
     for (int k = 0; k < kLines; ++k) {
       if (freeze_) { gain_[k] = 1.f; hfMul_[k] = 1.f; continue; }
+      if (fixedFb_ >= 0.f) { gain_[k] = fixedFb_; hfMul_[k] = hfKeep_; continue; }
       const float ms = lineMs_[k] + (hasAp_ ? apMs_[k] : 0.f);
       const float sec = ms * scale_ * 0.001f;
       gain_[k] = fexp2(-9.9657843f * sec / rt60_);   // 10^(-3 t / rt60)
@@ -178,12 +193,16 @@ class Fdn8 {
 
   // a feeds the even lines, b the odd ones (both already scaled by the caller).
   void tick(float a, float b, float &outL, float &outR) {
+    if (modDepth_ > 0.f && ++modCount_ >= modStride_) {
+      modCount_ = 0;
+      for (int k = 0; k < kLines; ++k) modVal_[k] = mod_[k].nextBlock((uint32_t)modStride_);
+    }
     float v[kLines];
     for (int k = 0; k < kLines; ++k) {
       float d = lineMs_[k] * scale_ * spm_ + 2.f;
-      if (modDepth_ > 0.f) d += modDepth_ * (1.f + mod_[k].next());
+      if (modDepth_ > 0.f) d += modDepth_ * (1.f + modVal_[k]);
       d = clampf(d, 2.f, maxD_);
-      float y = line_[k].readHermite(d);
+      float y = linear_ ? line_[k].readLinear(d) : line_[k].readHermite(d);
       if (hasAp_) y = ap_[k].process(y, clampf(apMs_[k] * scale_ * spm_, 2.f, maxAp_), apGain_);
       if (!freeze_) {
         const float lo = damp_[k].process(y);
@@ -213,7 +232,9 @@ class Fdn8 {
   float gain_[kLines] = {}, hfMul_[kLines] = {}, v_[kLines] = {};
   float scale_ = 1.f, rt60_ = 4.f, hfRatio_ = 0.5f, apGain_ = 0.5f, modDepth_ = 0.f, trim_ = 1.f;
   float spm_ = 48.f, rateMul_ = 1.f, maxD_ = 1000.f, maxAp_ = 2.f;
-  bool hasAp_ = true, freeze_ = false;
+  float fixedFb_ = -1.f, hfKeep_ = 1.f, modVal_[kLines] = {};
+  int modStride_ = 1, modCount_ = 0;
+  bool hasAp_ = true, freeze_ = false, linear_ = false;
 };
 
 // Dattorro's tank lengths at 29761 Hz (left half, right half) and output taps.
@@ -329,6 +350,77 @@ class PlateTank {
   float fb_[2] = {}, g_[2] = {};
   float scale_ = 1.f, rt60_ = 4.f, dampHz_ = 6000.f, modDepth_ = 24.f, diffusion_ = 1.f;
   bool freeze_ = false;
+};
+
+// Click-free mode changes for multi-mode units. Call request() from the
+// parameter, next() once per tick: it fades the wet path down, reports
+// when to swap the engine, then fades back up.
+class ModeFader {
+ public:
+  void init(float fadeMs, float rate) { step_ = 1.f / maxf(1.f, fadeMs * 0.001f * rate); g_ = 1.f; }
+  void request(int mode) { pending_ = mode; }
+  void force(int mode) { pending_ = current_ = mode; g_ = 1.f; }
+  int mode() const { return current_; }
+  // Returns the wet gain. Sets `swap` true on the one tick the engine
+  // should switch to mode().
+  float next(bool &swap) {
+    swap = false;
+    if (pending_ != current_) {
+      g_ -= step_;
+      if (g_ <= 0.f) { g_ = 0.f; current_ = pending_; swap = true; }
+    } else if (g_ < 1.f) {
+      g_ = minf(1.f, g_ + step_);
+    }
+    return g_ * g_ * (3.f - 2.f * g_);
+  }
+ private:
+  float step_ = 0.01f, g_ = 1.f;
+  int pending_ = 0, current_ = 0;
+};
+
+// Analytic signal (90-degree pair) from two chains of 2nd-order allpasses,
+// using Olli Niemitalo's published coefficients. Good across most of the
+// band at any sample rate.
+class Hilbert {
+ public:
+  void process(float x, float &i, float &q) {
+    static const float kA[4] = {0.6923878f, 0.9360654322959f, 0.9882295226860f, 0.9987488452737f};
+    static const float kB[4] = {0.4021921162426f, 0.8561710882420f, 0.9722909545651f, 0.9952884791278f};
+    float a = x, b = x;
+    for (int s = 0; s < 4; ++s) {
+      const float ya = kA[s] * (a + ya2_[s]) - xa2_[s];
+      xa2_[s] = xa1_[s]; xa1_[s] = a; ya2_[s] = ya1_[s]; ya1_[s] = undenormal(ya); a = ya;
+      const float yb = kB[s] * (b + yb2_[s]) - xb2_[s];
+      xb2_[s] = xb1_[s]; xb1_[s] = b; yb2_[s] = yb1_[s]; yb1_[s] = undenormal(yb); b = yb;
+    }
+    i = aDelay_;   // path A one sample later (Niemitalo's arrangement)
+    aDelay_ = a;
+    q = b;
+  }
+ private:
+  float xa1_[4] = {}, xa2_[4] = {}, ya1_[4] = {}, ya2_[4] = {};
+  float xb1_[4] = {}, xb2_[4] = {}, yb1_[4] = {}, yb2_[4] = {};
+  float aDelay_ = 0.f;
+};
+
+// Frequency shifter (single sideband): moves every partial by the same
+// number of Hz, so harmonics stop being harmonic. `rate` = the rate it runs at.
+class FreqShifter {
+ public:
+  void setShift(float hz, float rate) { inc_ = hz / rate; }
+  // Returns the up-shifted signal; `down` gets the down-shifted one.
+  float process(float x, float &down) {
+    float i, q;
+    h_.process(x, i, q);
+    phase_ += inc_;
+    phase_ -= (float)floorToInt(phase_);
+    const float c = fcos(kTwoPi * phase_), s = fsin(kTwoPi * phase_);
+    down = i * c - q * s;
+    return i * c + q * s;
+  }
+ private:
+  Hilbert h_;
+  float phase_ = 0.f, inc_ = 0.f;
 };
 
 // Mid/side width, 0 (mono) .. 2 (200%), with the side's bass removed so the

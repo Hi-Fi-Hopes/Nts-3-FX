@@ -48,3 +48,11 @@ float smoke_space(const float* in, float* out, unsigned n) {
   }
   return acc;
 }
+
+float smoke_space2(const float* in, float* out, unsigned n) {
+  static FreqShifter fs; static ModeFader mf; static Hilbert hb;
+  fs.setShift(in[0] * 100.f, 24000.f); mf.init(20.f, 24000.f); mf.request((int)in[1]);
+  float acc = 0;
+  for (unsigned i = 0; i < n; ++i) { float d, a, b; bool sw; out[i] = fs.process(in[i], d) * mf.next(sw) + d; hb.process(in[i], a, b); acc += out[i] + a - b; }
+  return acc;
+}

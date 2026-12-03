@@ -272,6 +272,72 @@ A room that remembers what you played. Everything is kept for about ten seconds;
 | Pad Y | **AGE** | How far back: 2 s up to 2.5 – 7 s |
 | Editor | **DECAY**, **PITCH** (chance of transposing), **REVERSE** (chance of backwards), **TONE** | |
 
+## Space Machines — 6 multi-mode units, 48 algorithms
+
+Six units with a **MODE** control (in the editor), so dozens of spaces fit in a few slots. Changing MODE fades the effect out and back in over about 25 ms, so it never clicks. They're built on the same core as the Spaces (`core/hfh/hfh_space.h`). Depth is **MIX** on all six.
+
+### Supernova (`supernova/`) — delay-network spaces, in the spirit of Supermassive
+An 8-line feedback delay network whose lines are all set by DELAY. Short DELAY is a reverb, long DELAY is echoes. DENSITY sets how fast echoes melt into a cloud.
+
+| Control | Parameter | What it does |
+|---|---|---|
+| Pad X | **DELAY** | 10 ms – 1 s; every line scales with it |
+| Pad Y | **FEEDBACK** | Per trip round the network; the top edge holds it forever |
+| Editor | **MODE**, **DENSITY**, **MOD**, **TONE**, **WIDTH** | |
+
+Modes: **NOVA** (echoes that bloom into a wash), **PULSAR** (rhythmic, discrete), **QUASAR** (instant cloud, no echoes), **COMET** (slapback that spreads and trails), **ECLIPSE** (dark, slow), **GALAXY** (long, deep slow modulation), **CORONA** (bright, fast shimmer), **VOID** (dense, dark, near-endless).
+
+### Lucid (`lucid/`) — clean, transparent reverb, in the spirit of FutureVerb
+Runs at full rate (48 kHz) for an open top. Dense diffusion before the loop, line lengths with no common factors, and independent drift on every line keep it smooth rather than metallic.
+
+| Control | Parameter | What it does |
+|---|---|---|
+| Pad X | **SIZE** | Room size |
+| Pad Y | **DECAY** | 0.2 – 60 s |
+| Editor | **MODE**, **PREDELAY** (0 – 250 ms), **TONE**, **LOWCUT**, **WIDTH** | |
+
+Modes: **ROOM**, **STUDIO**, **CHAMBER**, **PLATE**, **HALL**, **CATHEDRAL**, **SPACE**, **FROZEN**. FROZEN holds the space forever while new sound keeps flowing in, with a level keeper; there, DECAY sets how fast old sound gives way to new.
+
+### Echo Field (`echo-field/`) — eight kinds of echo, each able to pour into a hall
+| Control | Parameter | What it does |
+|---|---|---|
+| Pad X | **TIME** | 20 ms – 1.5 s; glides like tape |
+| Pad Y | **FEEDBACK** | TAPE and DUB can run away gracefully at the top |
+| Editor | **MODE**, **SPACE** (send into the hall), **TONE** (darker ↔ brighter than the mode), **MOD** (wow, flutter, chorus), **SPREAD** | |
+
+Modes: **TAPE**, **BBD** (dark bucket-brigade), **DIGITAL**, **DIFFUSE** (each repeat smears more), **PINGPONG**, **MULTI** (three taps, left/centre/right), **DUB**, **LOFI**.
+
+### Phase Space (`phase-space/`) — modulation that smears into space, in the spirit of Space Modulator
+| Control | Parameter | What it does |
+|---|---|---|
+| Pad X | **RATE** | 0.01 – 12 Hz |
+| Pad Y | **DEPTH** | |
+| Editor | **MODE**, **FEEDBACK**, **DIFFUSE** (dry motion → moving haze), **SPREAD** (right side's sweep offset), **TONE** | |
+
+Modes: **CHORUS**, **ENSEMBLE**, **FLANGER**, **TZFLANGE** (through-zero), **BARBERUP** / **BARBERDN** (endless flange), **DOUBLER**, **VIBRATO**, **PHASER**.
+
+### Redshift (`redshift/`) — echoes that slide in frequency every repeat
+A frequency shifter in the feedback moves every partial by the same number of Hz, so each repeat drifts further from harmony: glassy, then bell-like, then spiralling metal.
+
+| Control | Parameter | What it does |
+|---|---|---|
+| Pad X | **TIME** | 20 ms – 1.5 s |
+| Pad Y | **SHIFT** | 0 – 800 Hz per repeat (BEAT mode divides by 100) |
+| Editor | **MODE**, **FEEDBACK**, **SMEAR**, **TONE**, **SPREAD** | |
+
+Modes: **UP**, **DOWN**, **SPLIT** (left up, right down), **SPIRAL** (endless upward swirl), **RING** (ring-modulated), **CLANG** (through a metallic resonator), **BEAT** (tiny shifts: slow phasing).
+
+### Stardust (`stardust/`) — granular space
+The input is kept for 5.4 s and scattered into up to 12 grains, then into a hall. Each grain is slightly different in each ear, which keeps the cloud wide.
+
+| Control | Parameter | What it does |
+|---|---|---|
+| Pad X | **SIZE** | Grain length, 15 ms – 1 s |
+| Pad Y | **DENSITY** | 0.5 – 60 grains per second |
+| Editor | **MODE**, **SPRAY** (how far back grains reach, up to 4 s), **SPACE**, **TONE**, **WIDTH** | |
+
+Modes: **CLOUD**, **SCATTER**, **FREEZE** (stops recording; grains keep playing what was captured), **SMEAR**, **REVERSE**, **OCTAVES**, **SHIMMER**, **STRETCH** (crawls through the memory at a tenth of real time).
+
 ## Listening without the hardware
 
 `tools/render_<effect>.cc` runs the exact same DSP on a computer and writes WAV files, using bells, pads and test signals from `tools/demo_signals.h`:
@@ -293,4 +359,4 @@ The CI run uploads these as the **demo-audio** artifact.
 - `tools/render_common.h`: the Spaces test harness (width, RT60, click checks)
 - The Makefile comes from Korg's template at build time.
 
-Developer ID `0x48464850` ('HFHP'). Unit IDs: 1 = Spring Tank, 2 = Sympathetic Strings, 3 = Bloom, 4 = Memory Fog, 5 = Aurora, 6 = Constellation, 7 = Supermassive, 8 = Glass Bells, 9 – 24 = Spaces (Vast Plate, Basilica, Cloud Chamber, Backwards Sky, Starfield, Ocean, Tape Cathedral, Hush, Stasis, Panorama, Orbit, Mobius, Respire, Solar Wind, Prism, Deja Vu).
+Developer ID `0x48464850` ('HFHP'). Unit IDs: 1 = Spring Tank, 2 = Sympathetic Strings, 3 = Bloom, 4 = Memory Fog, 5 = Aurora, 6 = Constellation, 7 = Supermassive, 8 = Glass Bells, 9 – 24 = Spaces (Vast Plate, Basilica, Cloud Chamber, Backwards Sky, Starfield, Ocean, Tape Cathedral, Hush, Stasis, Panorama, Orbit, Mobius, Respire, Solar Wind, Prism, Deja Vu), 25 – 30 = Space Machines (Supernova, Lucid, Echo Field, Phase Space, Redshift, Stardust).
